@@ -92,17 +92,21 @@ export async function ensureWorktree(): Promise<WorktreeConfig> {
 }
 
 /**
- * Reset the worktree to a clean origin/main: fetch, checkout main, hard reset,
- * clean untracked. Used at the start of every feature run so the previous
- * feature's branch (now merged or abandoned) doesn't leak in.
+ * Reset the worktree to a clean origin/main: fetch, detach, hard reset, clean
+ * untracked. Used at the start of every feature run so the previous feature's
+ * branch (now merged or abandoned) doesn't leak in.
+ *
+ * Important: we deliberately stay on a **detached HEAD** at origin/main rather
+ * than checking out a branch called `main`. The main checkout (the running
+ * backend's repo) already owns the `main` branch, and git refuses to check out
+ * the same branch in two worktrees at once. The next feature run creates a
+ * fresh `evolve/feat-*` branch via gh.createBranch(), starting from this
+ * detached point.
  */
 export async function resetWorktreeToMain(): Promise<void> {
   const cfg = await ensureWorktree();
   await run("git", ["fetch", "origin", "main"], cfg.worktreePath);
-  // The worktree may currently be on a feature branch — force-detach first
-  // so checkout main always succeeds.
-  await run("git", ["checkout", "--detach"], cfg.worktreePath);
-  await run("git", ["checkout", "-B", "main", "origin/main"], cfg.worktreePath);
+  await run("git", ["checkout", "--detach", "origin/main"], cfg.worktreePath);
   await run("git", ["reset", "--hard", "origin/main"], cfg.worktreePath);
   await run("git", ["clean", "-fd"], cfg.worktreePath);
 }

@@ -94,6 +94,24 @@ class Orchestrator {
     // we're back up.
     reconcileMigrationOnBoot();
 
+    // Reset any feature that was mid-flight when we crashed/restarted back
+    // to `pending` so it gets retried instead of being silently abandoned.
+    // This also covers the fix-and-restart case after a code bug took down
+    // the loop.
+    const reset = db
+      .prepare(
+        `UPDATE features
+         SET status = 'pending', started_at = NULL, iteration = 0
+         WHERE status IN ('implementing', 'reviewing')`
+      )
+      .run();
+    if (reset.changes > 0) {
+      log({
+        event_type: "state_change",
+        payload: { message: `reset ${reset.changes} stuck feature(s) to pending on boot` },
+      });
+    }
+
     if (this.running && isActiveState(this.state)) {
       log({
         event_type: "state_change",
