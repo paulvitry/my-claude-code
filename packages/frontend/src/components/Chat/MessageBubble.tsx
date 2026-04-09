@@ -1,8 +1,7 @@
 import ReactMarkdown from "react-markdown";
-import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
-import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism";
 import { Message } from "../../lib/types";
 import { ToolCallCard } from "../Agent/ToolCallCard";
+import { CodeBlock } from "../common/CodeBlock";
 
 interface Props {
   message: Message;
@@ -32,13 +31,11 @@ export function MessageBubble({ message }: Props) {
                   const code = String(children).replace(/\n$/, "");
                   if (match) {
                     return (
-                      <SyntaxHighlighter
-                        style={oneDark}
+                      <CodeBlock
+                        code={code}
                         language={match[1]}
-                        PreTag="div"
-                      >
-                        {code}
-                      </SyntaxHighlighter>
+                        className="my-2"
+                      />
                     );
                   }
                   return (
