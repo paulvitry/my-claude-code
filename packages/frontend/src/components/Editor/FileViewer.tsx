@@ -8,7 +8,30 @@ interface Props {
 
 function getLanguage(filePath: string): string {
   const ext = filePath.split(".").pop()?.toLowerCase() || "";
-  const map: Record<string, string> = {
+  const fileName = filePath.split("/").pop()?.toLowerCase() || "";
+  
+  // Handle specific file names
+  const fileNameMap: Record<string, string> = {
+    ".gitignore": "gitignore",
+    ".env": "bash", // Environment files use shell-like syntax
+    ".env.local": "bash",
+    ".env.development": "bash",
+    ".env.production": "bash",
+    ".env.test": "bash",
+    "dockerfile": "dockerfile",
+    "makefile": "makefile",
+    ".bashrc": "bash",
+    ".zshrc": "bash",
+    ".profile": "bash",
+  };
+  
+  // Check file name first
+  if (fileNameMap[fileName]) {
+    return fileNameMap[fileName];
+  }
+  
+  // Then check extension
+  const extensionMap: Record<string, string> = {
     ts: "typescript",
     tsx: "tsx",
     js: "javascript",
@@ -24,8 +47,21 @@ function getLanguage(filePath: string): string {
     yml: "yaml",
     sh: "bash",
     bash: "bash",
+    zsh: "bash",
+    fish: "bash",
+    env: "bash", // .env files
+    toml: "toml",
+    ini: "ini",
+    conf: "apache", // Generic config files
+    config: "apache",
+    cfg: "ini",
+    properties: "properties",
+    xml: "xml",
+    sql: "sql",
+    dockerfile: "dockerfile",
   };
-  return map[ext] || "text";
+  
+  return extensionMap[ext] || "text";
 }
 
 export function FileViewer({ filePath, content, startLine = 1 }: Props) {
