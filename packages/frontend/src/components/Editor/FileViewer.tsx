@@ -1,5 +1,4 @@
-import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
-import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism";
+import { CodeBlock } from "../common/CodeBlock";
 
 interface Props {
   filePath: string;
@@ -35,15 +34,13 @@ export function FileViewer({ filePath, content, startLine = 1 }: Props) {
       <div className="bg-gray-100 dark:bg-gray-800 px-3 py-1 text-xs text-gray-500 font-mono">
         {filePath}
       </div>
-      <SyntaxHighlighter
+      <CodeBlock
+        code={content}
         language={getLanguage(filePath)}
-        style={oneDark}
         showLineNumbers
         startingLineNumber={startLine}
         customStyle={{ margin: 0, fontSize: "0.8rem" }}
-      >
-        {content}
-      </SyntaxHighlighter>
+      />
     </div>
   );
 }
