@@ -109,6 +109,24 @@ export const gh = {
     return stdout.trim().length > 0;
   },
 
+  /**
+   * Returns true if the worktree has any meaningful diff against the given
+   * base ref — counting BOTH uncommitted modifications and commits the agent
+   * may have made on its own. This is the right check for "did the
+   * implementer accomplish anything?" because the prompt asks the agent not
+   * to commit, but agents being agents, they sometimes do anyway.
+   */
+  async hasChangesAgainst(base: string, cwd: string): Promise<boolean> {
+    const { stdout: workingDiff } = await run("git", ["status", "--porcelain"], { cwd });
+    if (workingDiff.trim().length > 0) return true;
+    const { stdout: committedDiff } = await run(
+      "git",
+      ["diff", "--name-only", `${base}...HEAD`],
+      { cwd }
+    );
+    return committedDiff.trim().length > 0;
+  },
+
   async push(branch: string, cwd: string): Promise<void> {
     await run("git", ["push", "-u", "origin", branch], { cwd });
   },
@@ -189,10 +207,16 @@ export const gh = {
     cwd: string
   ): Promise<string> {
     const flag = method === "squash" ? "--squash" : method === "rebase" ? "--rebase" : "--merge";
+    // Detach the worktree first so `gh pr merge --delete-branch` can safely
+    // remove the local branch (gh refuses to delete a checked-out branch and
+    // throws — but only AFTER the remote merge has already succeeded, leaving
+    // us in a half-state where GitHub says merged and the DB says open).
+    await run("git", ["checkout", "--detach"], { cwd });
     await run("gh", ["pr", "merge", String(number), flag, "--delete-branch"], { cwd });
-    // After merge + delete-branch, we're still on the feature branch locally;
-    // the orchestrator should checkout main next.
-    return this.currentSha(cwd);
+    // The merge is now on origin/main. Fetch and return that SHA.
+    await run("git", ["fetch", "origin", "main"], { cwd });
+    const { stdout } = await run("git", ["rev-parse", "origin/main"], { cwd });
+    return stdout.trim();
   },
 
   // ─── Main checkout ops (used by migration) ───────────────────────────────

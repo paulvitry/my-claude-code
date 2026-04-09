@@ -423,9 +423,10 @@ class Orchestrator {
       return;
     }
 
-    // Did the agent actually change anything?
-    const dirty = await gh.hasChanges(worktreePath());
-    if (!dirty) {
+    // Did the agent actually change anything? Counts both uncommitted edits
+    // AND commits the agent may have made on its own (against the prompt).
+    const hasChanges = await gh.hasChangesAgainst("origin/main", worktreePath());
+    if (!hasChanges) {
       log({
         level: "warn",
         event_type: "tool_result",
@@ -437,14 +438,19 @@ class Orchestrator {
       return;
     }
 
-    // Stage and commit on the agent's behalf.
-    await gh.addAll(worktreePath());
+    // Stage anything still uncommitted and commit it (no-op if the agent
+    // already committed everything itself).
+    if (await gh.hasChanges(worktreePath())) {
+      await gh.addAll(worktreePath());
+    }
 
-    // Post-commit denylist guard. We check the staged file list before the
-    // commit so we can refuse cleanly without leaving a bad commit lying
-    // around.
+    // Post-commit denylist guard. We check both the staged set and any
+    // changes already committed against origin/main, so we catch agent
+    // self-commits too.
     const staged = await this.gitDiffNames("--cached", worktreePath());
-    const violations = findDenylistViolations(staged);
+    const committed = await gh.changedFiles("origin/main", worktreePath());
+    const allChanged = Array.from(new Set([...staged, ...committed]));
+    const violations = findDenylistViolations(allChanged);
     if (violations.length > 0) {
       log({
         level: "warn",
@@ -459,10 +465,25 @@ class Orchestrator {
       return;
     }
 
-    const commitMessage = `feat: ${feature.title}\n\n${feature.description}\n\nFor evolve feature #${feature.id}.`;
-    const sha = await gh.commit(commitMessage, worktreePath());
-    cache.commitSha = sha;
-    log({ event_type: "commit", payload: { sha, message: feature.title }, feature_id: fid });
+    // Only commit if there are staged changes; otherwise the agent already
+    // did its own commits (which is what we want to detect with the staged
+    // check below).
+    const hasStaged =
+      (await this.gitDiffNames("--cached", worktreePath())).length > 0;
+    if (hasStaged) {
+      const commitMessage = `feat: ${feature.title}\n\n${feature.description}\n\nFor evolve feature #${feature.id}.`;
+      const sha = await gh.commit(commitMessage, worktreePath());
+      cache.commitSha = sha;
+      log({ event_type: "commit", payload: { sha, message: feature.title }, feature_id: fid });
+    } else {
+      // Capture the SHA of whatever the agent committed.
+      cache.commitSha = await gh.currentSha(worktreePath());
+      log({
+        event_type: "commit",
+        payload: { sha: cache.commitSha, agent_self_committed: true },
+        feature_id: fid,
+      });
+    }
 
     this.handleEvent({ type: "IMPLEMENTATION_DONE" });
   }
@@ -604,19 +625,55 @@ ${review.reasoning.requested_changes.length ? `### Requested changes (overridden
     const cache = this.runCache!;
     if (!cache.prNumber) throw new Error("doMerge: no PR number");
 
+    let mergeSha: string | null = null;
     try {
-      const mergeSha = await gh.mergePr(cache.prNumber, "squash", worktreePath());
-      getDb()
-        .prepare(`UPDATE prs SET state = 'merged', merged_at = ?, head_sha = ? WHERE id = ?`)
-        .run(Date.now(), mergeSha, this.currentPrId!);
-      this.markFeatureStatus(fid, "merged");
-      log({ event_type: "merge", payload: { number: cache.prNumber, sha: mergeSha }, feature_id: fid });
-      this.handleEvent({ type: "MERGE_DONE" });
+      mergeSha = await gh.mergePr(cache.prNumber, "squash", worktreePath());
     } catch (err) {
       const msg = err instanceof GhError ? err.message : (err as Error).message;
-      log({ level: "error", event_type: "error", payload: { message: `merge failed: ${msg}` }, feature_id: fid });
-      this.handleEvent({ type: "MERGE_FAILED" });
+      // Verify actual state on GitHub: if the PR is already merged, treat the
+      // exception as a local-cleanup failure and continue. This handles the
+      // pre-fix case where `gh pr merge --delete-branch` succeeded remotely
+      // but failed to delete the local branch.
+      try {
+        const state = await gh.getPrState(cache.prNumber, worktreePath());
+        if (state === "MERGED") {
+          log({
+            level: "warn",
+            event_type: "merge",
+            payload: { number: cache.prNumber, recovered: true, original_error: msg },
+            feature_id: fid,
+          });
+          // Best-effort: pull main to get the merge SHA.
+          try {
+            await execa("git", ["fetch", "origin", "main"], { cwd: worktreePath() });
+            const r = await execa("git", ["rev-parse", "origin/main"], { cwd: worktreePath() });
+            mergeSha = (r.stdout ?? "").trim() || null;
+          } catch {
+            /* leave mergeSha null */
+          }
+        } else {
+          log({ level: "error", event_type: "error", payload: { message: `merge failed: ${msg}` }, feature_id: fid });
+          this.handleEvent({ type: "MERGE_FAILED" });
+          return;
+        }
+      } catch (verifyErr) {
+        log({
+          level: "error",
+          event_type: "error",
+          payload: { message: `merge failed and could not verify: ${msg}` },
+          feature_id: fid,
+        });
+        this.handleEvent({ type: "MERGE_FAILED" });
+        return;
+      }
     }
+
+    getDb()
+      .prepare(`UPDATE prs SET state = 'merged', merged_at = ?, head_sha = ? WHERE id = ?`)
+      .run(Date.now(), mergeSha, this.currentPrId!);
+    this.markFeatureStatus(fid, "merged");
+    log({ event_type: "merge", payload: { number: cache.prNumber, sha: mergeSha }, feature_id: fid });
+    this.handleEvent({ type: "MERGE_DONE" });
   }
 
   private async doMigrate(): Promise<void> {

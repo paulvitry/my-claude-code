@@ -106,7 +106,14 @@ export async function ensureWorktree(): Promise<WorktreeConfig> {
 export async function resetWorktreeToMain(): Promise<void> {
   const cfg = await ensureWorktree();
   await run("git", ["fetch", "origin", "main"], cfg.worktreePath);
-  await run("git", ["checkout", "--detach", "origin/main"], cfg.worktreePath);
+  // Discard local mods FIRST so the next checkout doesn't fail with
+  // "your local changes would be overwritten". This handles the case where
+  // a previous feature run crashed mid-edit and left dirty files behind.
+  // -f covers both unstaged changes and a dirty working tree on a feature branch.
+  await run("git", ["reset", "--hard", "HEAD"], cfg.worktreePath);
+  await run("git", ["clean", "-fd"], cfg.worktreePath);
+  // Now safely move to a fresh detached HEAD on origin/main.
+  await run("git", ["checkout", "-f", "--detach", "origin/main"], cfg.worktreePath);
   await run("git", ["reset", "--hard", "origin/main"], cfg.worktreePath);
   await run("git", ["clean", "-fd"], cfg.worktreePath);
 }
