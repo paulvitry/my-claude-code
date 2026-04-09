@@ -2,3 +2,7 @@ node_modules/
 dist/
 .env
 *.tsbuildinfo
+
+# evolve subsystem
+packages/backend/data/
+# Note: the evolve worktree lives at ../my-claude-code-evolve (sibling), not inside this repo.

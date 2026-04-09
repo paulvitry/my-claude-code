@@ -6,6 +6,8 @@
   ],
   "scripts": {
     "dev": "npm run dev --workspace=packages/backend & npm run dev --workspace=packages/frontend",
-    "build": "npm run build --workspaces"
+    "dev:evolve": "node scripts/evolve-runner.mjs & npm run dev --workspace=packages/frontend",
+    "build": "npm run build --workspaces",
+    "build:backend": "npm run build --workspace=packages/backend"
   }
 }

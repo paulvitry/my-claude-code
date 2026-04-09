@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useRef, useEffect } from "react";
 import { Message, ToolCall } from "../lib/types";
 import { readSSEStream } from "../lib/sse-client";
 
@@ -11,6 +11,15 @@ export function useAgentChat() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+
+  // Abort any in-flight request when the component unmounts.
+  // This makes the hook safe under React StrictMode, which intentionally
+  // unmounts and remounts every component in development to surface missing cleanups.
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
 
   const sendMessage = useCallback(
     async (content: string) => {

@@ -10,6 +10,10 @@ import { getMCPTools, getMCPServerNames } from "./mcp/client.js";
 import { loadSkills, Skill } from "./skills/loader.js";
 import { matchSkills } from "./skills/matcher.js";
 import { streamAgentEvents } from "./stream/sse-formatter.js";
+import { evolveRoutes } from "./routes/evolve.js";
+import { orchestrator } from "./evolve/orchestrator.js";
+import { getDb } from "./evolve/db.js";
+import * as runnerIpc from "./evolve/runner-ipc.js";
 
 const app = new Hono();
 
@@ -36,6 +40,8 @@ async function initSkills() {
     console.log(`Loaded ${allSkills.length} skills: ${allSkills.map((s) => s.name).join(", ")}`);
   }
 }
+
+app.route("/api/evolve", evolveRoutes);
 
 app.get("/api/health", (c) => c.json({ status: "ok" }));
 
@@ -108,8 +114,18 @@ app.post("/api/chat", async (c) => {
   });
 });
 
+function initEvolve() {
+  // Open the SQLite db (creates + migrates if needed), wire up the
+  // supervisor IPC if available, and resume the orchestrator if it was
+  // running before the last restart.
+  getDb();
+  runnerIpc.init(process.env.EVOLVE_RUNNER_SOCKET);
+  orchestrator.init();
+}
+
 // Start server
 Promise.all([initMCPTools(), initSkills()]).then(() => {
+  initEvolve();
   serve({ fetch: app.fetch, port: config.port }, (info) => {
     console.log(`Backend running on http://localhost:${info.port}`);
   });
