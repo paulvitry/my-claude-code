@@ -10,6 +10,7 @@ import { getMCPTools, getMCPServerNames } from "./mcp/client.js";
 import { loadSkills, Skill } from "./skills/loader.js";
 import { matchSkills } from "./skills/matcher.js";
 import { streamAgentEvents } from "./stream/sse-formatter.js";
+import { runHomemadeAgentLoop } from "./graph/homemade-agent.js";
 import { evolveRoutes } from "./routes/evolve.js";
 import { orchestrator } from "./evolve/orchestrator.js";
 import { getDb } from "./evolve/db.js";
@@ -69,6 +70,19 @@ app.post("/api/mcp/reload", async (c) => {
   return c.json({ toolCount: allTools.length });
 });
 
+app.get("/api/agent-loop", (c) => {
+  return c.json({ agentLoop: config.agentLoop });
+});
+
+app.post("/api/agent-loop", async (c) => {
+  const { agentLoop } = await c.req.json<{ agentLoop: "langchain" | "homemade" }>();
+  if (agentLoop !== "langchain" && agentLoop !== "homemade") {
+    return c.json({ error: 'Must be "langchain" or "homemade"' }, 400);
+  }
+  (config as any).agentLoop = agentLoop;
+  return c.json({ agentLoop: config.agentLoop });
+});
+
 app.get("/api/skills", (c) => {
   return c.json({
     skills: allSkills.map((s) => ({
@@ -97,6 +111,57 @@ app.post("/api/chat", async (c) => {
     }
   }
 
+  // ----- Choose agent loop based on config -----
+  if (config.agentLoop === "homemade") {
+    return streamSSE(c, async (stream) => {
+      const systemPrompt = skillsPrompt
+        ? `You are a helpful coding assistant. You can help users with their code by reading files, editing files, searching through codebases, and running terminal commands.\n\nWhen the user asks about files or code, use the available tools to read and understand the codebase before responding.\n\nBe concise and direct in your responses.\n\n## Active Skills\n${skillsPrompt}`
+        : `You are a helpful coding assistant. You can help users with their code by reading files, editing files, searching through codebases, and running terminal commands.\n\nWhen the user asks about files or code, use the available tools to read and understand the codebase before responding.\n\nBe concise and direct in your responses.`;
+
+      await runHomemadeAgentLoop({
+        messages: messages.map((m) => ({
+          role: m.role as "user" | "assistant",
+          content: m.content,
+        })),
+        tools: allTools,
+        systemPrompt,
+        callbacks: {
+          onToken: async (text) => {
+            await stream.writeSSE({
+              event: "token",
+              data: JSON.stringify({ content: text }),
+            });
+          },
+          onToolCall: async (name, args) => {
+            await stream.writeSSE({
+              event: "tool_call",
+              data: JSON.stringify({ name, args }),
+            });
+          },
+          onToolResult: async (name, output) => {
+            await stream.writeSSE({
+              event: "tool_result",
+              data: JSON.stringify({ name, output }),
+            });
+          },
+          onDone: async () => {
+            await stream.writeSSE({
+              event: "done",
+              data: JSON.stringify({}),
+            });
+          },
+          onError: async (message) => {
+            await stream.writeSSE({
+              event: "error",
+              data: JSON.stringify({ message }),
+            });
+          },
+        },
+      });
+    });
+  }
+
+  // ----- Default: LangChain agent loop -----
   const agent = createMainAgent(allTools, skillsPrompt);
 
   const langchainMessages = messages.map((m) => {
